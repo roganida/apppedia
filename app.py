@@ -1105,6 +1105,21 @@ def webhook():
     if not hmac.compare_digest(sig, expected):
         return jsonify({"error": "invalid signature"}), 403
 
+    # main 브랜치 푸시일 때만 배포한다 (다른 브랜치, PR, ping 등은 무시)
+    import json
+    from urllib.parse import unquote_plus
+    if request.headers.get("X-GitHub-Event", "") != "push":
+        return jsonify({"ok": True, "message": "ignored: not a push event"})
+    try:
+        raw = body.decode("utf-8")
+        if raw.startswith("payload="):
+            raw = unquote_plus(raw[len("payload="):])
+        ref = json.loads(raw).get("ref", "")
+    except Exception:
+        ref = ""
+    if ref != "refs/heads/main":
+        return jsonify({"ok": True, "message": "ignored: ref is not main"})
+
     def deploy():
         time.sleep(2)
         subprocess.run(["git", "-C", "/var/www/apppedia", "pull", "origin", "main"])
