@@ -35,6 +35,7 @@
     .app-card-link:hover { text-decoration:underline; }
     .tip-box { background:#eff6ff; border-left:4px solid #0077b6; border-radius:8px; padding:12px 14px; margin:16px 0; font-size:.85rem; color:#1e40af; line-height:1.7; }
   </style>
+{% if not post %}<meta name="robots" content="noindex">{% endif %}
 </head>
 <body class="min-h-screen font-sans">
   <header class="header-bar sticky top-0 z-50">
@@ -48,71 +49,36 @@
   </header>
 
   <main class="max-w-3xl mx-auto px-4 py-8">
-    <div id="skeleton" class="card p-8 space-y-4">
-      <div class="h-6 bg-gray-100 rounded-xl w-3/4 animate-pulse"></div>
-      <div class="h-3 bg-gray-100 rounded w-24 animate-pulse"></div>
-      <div class="space-y-2 pt-4">
-        <div class="h-3 bg-gray-100 rounded animate-pulse"></div>
-        <div class="h-3 bg-gray-100 rounded animate-pulse"></div>
-        <div class="h-3 bg-gray-100 rounded w-2/3 animate-pulse"></div>
-      </div>
-    </div>
-
-    <div id="content" class="hidden">
+{% if post %}
+    <div id="content">
       <div class="card p-8">
-        <p id="post-date" class="text-xs text-blue-400 font-semibold mb-3"></p>
-        <h1 id="post-title" class="text-2xl font-extrabold text-gray-900 mb-6"></h1>
-        <img id="post-thumbnail" class="w-full rounded-2xl mb-6 hidden" />
-        <div id="post-content" class="content text-sm text-gray-700 leading-relaxed whitespace-pre-line"></div>
+        <p id="post-date" class="text-xs text-blue-400 font-semibold mb-3">{{ post.created_at }}</p>
+        <h1 id="post-title" class="text-2xl font-extrabold text-gray-900 mb-6">{{ post.title }}</h1>
+        {% if post.thumbnail %}<img id="post-thumbnail" src="{{ post.thumbnail }}" alt="{{ post.title }}" class="w-full rounded-2xl mb-6" />{% endif %}
+        <div id="post-content" class="content text-sm text-gray-700 leading-relaxed whitespace-pre-line">{{ post.content | safe }}</div>
       </div>
     </div>
-
-    <div id="error-msg" class="hidden text-center py-20 text-gray-400">
-      글을 불러오지 못했어요 😢<br/>
+{% else %}
+    <div id="error-msg" class="text-center py-20 text-gray-400">
+      {% if error == "unavailable" %}글을 잠시 불러올 수 없어요. 잠시 후 다시 시도해 주세요.{% else %}찾을 수 없는 글이에요.{% endif %}<br/>
       <a href="/" class="text-blue-500 text-sm mt-2 inline-block">← 홈으로</a>
     </div>
+{% endif %}
   </main>
 
+  {% if post %}
   <script>
-    const postId = {{ post_id }};
-    async function load() {
+    document.querySelectorAll('.app-card[data-appid]').forEach(async card => {
+      const appId = card.dataset.appid;
+      const apiId = card.dataset.store === 'googleplay' ? 'gp_' + appId : appId;
       try {
-        const res = await fetch(`/api/posts/${postId}`);
-        if (!res.ok) throw new Error();
+        const res = await fetch('/api/app/' + apiId);
         const d = await res.json();
-        const titleEl = document.getElementById('page-title');
-        if (titleEl) titleEl.textContent = `${d.title} — 앱과사전`;
-        document.getElementById('post-title').textContent = d.title;
-        document.getElementById('post-date').textContent = d.created_at;
-        document.getElementById('post-content').innerHTML = d.content;
-        loadAppCards();
-        if (d.thumbnail) {
-          const img = document.getElementById('post-thumbnail');
-          img.src = d.thumbnail;
-          img.classList.remove('hidden');
-        }
-        document.getElementById('skeleton').classList.add('hidden');
-        document.getElementById('content').classList.remove('hidden');
-      } catch(e) {
-        document.getElementById('skeleton').classList.add('hidden');
-        document.getElementById('error-msg').classList.remove('hidden');
-      }
-    }
-    function loadAppCards() {
-      document.querySelectorAll('.app-card[data-appid]').forEach(async card => {
-        const appId = card.dataset.appid;
-        const store = card.dataset.store;
-        const apiId = store === 'googleplay' ? 'gp_' + appId : appId;
-        try {
-          const res = await fetch('/api/app/' + apiId);
-          const d = await res.json();
-          const img = card.querySelector('.app-card-icon');
-          if (img && d.icon) img.src = d.icon;
-        } catch(e) {}
-      });
-    }
-
-    load();
+        const img = card.querySelector('.app-card-icon');
+        if (img && d.icon) img.src = d.icon;
+      } catch (e) {}
+    });
   </script>
+{% endif %}
 </body>
 </html>
