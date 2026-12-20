@@ -11,10 +11,10 @@ import threading
 import subprocess
 from datetime import datetime
 
-ADMIN_PASSWORD      = os.environ.get("ADMIN_PASSWORD", "apppedia2026")
+ADMIN_PASSWORD      = os.environ.get("ADMIN_PASSWORD")
 DATABASE_URL        = os.environ.get("DATABASE_URL")
-WEBHOOK_SECRET      = os.environ.get("WEBHOOK_SECRET", "apppedia-deploy-2026")
-UNSPLASH_ACCESS_KEY = os.environ.get("UNSPLASH_ACCESS_KEY", "w8WRD0ZSlktggooQEz2SlbNgkQzxfV_KOGokPyntZbk")
+WEBHOOK_SECRET      = os.environ.get("WEBHOOK_SECRET")
+UNSPLASH_ACCESS_KEY = os.environ.get("UNSPLASH_ACCESS_KEY")
 
 # 한국어 제목에서 Unsplash 검색 키워드 추출
 _TITLE_KEYWORD_MAP = [
@@ -77,7 +77,7 @@ def cache_set(key, data):
     _cache[key] = (data, time.time())
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "apppedia-secret-2026")
+app.secret_key = os.environ["SECRET_KEY"]
 CORS(app)
 
 @app.before_request
@@ -907,7 +907,7 @@ def post_review(app_id):
 @app.route("/admin", methods=["GET", "POST"])
 def admin():
     if request.method == "POST" and "password" in request.form:
-        if request.form["password"] == ADMIN_PASSWORD:
+        if ADMIN_PASSWORD and request.form["password"] == ADMIN_PASSWORD:
             session["admin"] = True
         else:
             return render_template("admin.html", error="비밀번호가 틀렸어요", logged_in=False, collections=COLLECTIONS)
@@ -1095,6 +1095,8 @@ Sitemap: https://www.apppedia.co.kr/sitemap.xml"""
 @app.route("/webhook", methods=["POST"])
 def webhook():
     # GitHub 서명 검증
+    if not WEBHOOK_SECRET:
+        return jsonify({"error": "webhook disabled"}), 403
     sig = request.headers.get("X-Hub-Signature-256", "")
     body = request.get_data()
     expected = "sha256=" + hmac.new(
