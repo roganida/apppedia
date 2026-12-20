@@ -11,6 +11,8 @@ import threading
 import subprocess
 from datetime import datetime
 
+import detail_page as dp
+
 ADMIN_PASSWORD      = os.environ.get("ADMIN_PASSWORD")
 DATABASE_URL        = os.environ.get("DATABASE_URL")
 WEBHOOK_SECRET      = os.environ.get("WEBHOOK_SECRET")
@@ -65,10 +67,10 @@ def fetch_unsplash_thumbnail(title: str) -> str:
 _cache = {}
 _CACHE_TTL = 3600  # 1시간
 
-def cache_get(key):
+def cache_get(key, ttl=_CACHE_TTL):
     if key in _cache:
         data, ts = _cache[key]
-        if time.time() - ts < _CACHE_TTL:
+        if time.time() - ts < ttl:
             return data
         del _cache[key]
     return None
@@ -171,6 +173,24 @@ def init_db():
         )
     """)
     cur.execute("CREATE INDEX IF NOT EXISTS idx_reviews_app_id ON reviews(app_id)")
+    # 앱 상세 페이지의 에디터 평. 목록형 값(pros, cons, faq, alternatives, related_post_ids)은 JSON 문자열로 저장해요.
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS app_editorial (
+            app_id           TEXT PRIMARY KEY,
+            verdict_fit      TEXT DEFAULT '',
+            verdict_not_fit  TEXT DEFAULT '',
+            review_body      TEXT DEFAULT '',
+            pros             TEXT DEFAULT '[]',
+            cons             TEXT DEFAULT '[]',
+            author           TEXT DEFAULT '',
+            checked_at       TEXT DEFAULT '',
+            alternatives     TEXT DEFAULT '[]',
+            faq              TEXT DEFAULT '[]',
+            related_post_ids TEXT DEFAULT '[]',
+            other_store_url  TEXT DEFAULT '',
+            updated_at       TEXT
+        )
+    """)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS posts (
             id         SERIAL PRIMARY KEY,
@@ -728,40 +748,175 @@ def api_weekly():
 def privacy():
     return render_template("privacy.html")
 
-@app.route("/app/<app_id>")
-def app_detail(app_id):
-    app_data = {}
+# ── 앱 상세 페이지 ───────────────────────────────────────────
+# 모든 내용을 서버에서 그려서 보내요. 예전에는 빈 틀을 보낸 뒤 브라우저가 /api/app 을 불러와 채웠는데,
+# 그 호출이 실패하면 화면이 비고 다운로드 버튼이 # 로 남았어요.
+
+_APPINFO_TTL = 6 * 3600  # 스토어 정보 캐시 6시간
+
+
+def load_store_info(app_id):
+    """('ok', info) / ('notfound', None) / ('error', None). info['fetched_at']은 받아온 날짜(KST)."""
+    key = f"appinfo_{app_id}"
+    cached = cache_get(key, ttl=_APPINFO_TTL)
+    if cached is not None:
+        return cached
     try:
         if app_id.startswith("gp_"):
-            gp_id = app_id[3:]
             from google_play_scraper import app as gp_app
-            d = gp_app(gp_id, lang="ko", country="kr")
-            app_data = {
-                "name":        d.get("title", ""),
-                "icon":        d.get("icon", ""),
-                "developer":   d.get("developer", ""),
-                "category":    d.get("genre", ""),
-                "description": (d.get("description") or "")[:200],
-                "store":       "googleplay",
-                "url":         f"https://play.google.com/store/apps/details?id={gp_id}",
-            }
+            from google_play_scraper.exceptions import NotFoundError
+            try:
+                d = gp_app(dp.bare_store_id(app_id), lang="ko", country="kr")
+            except NotFoundError:
+                result = ("notfound", None)
+                cache_set(key, result)
+                return result
+            info = dp.info_from_googleplay(d, app_id)
         else:
             r = requests.get(f"https://itunes.apple.com/kr/lookup?id={app_id}", timeout=8)
             results = r.json().get("results", [])
-            if results:
-                d = results[0]
-                app_data = {
-                    "name":        d.get("trackName", ""),
-                    "icon":        d.get("artworkUrl100", ""),
-                    "developer":   d.get("artistName", ""),
-                    "category":    d.get("primaryGenreName", ""),
-                    "description": (d.get("description") or "")[:200],
-                    "store":       "appstore",
-                    "url":         d.get("trackViewUrl", ""),
-                }
-    except:
-        pass
-    return render_template("app_detail.html", app_id=app_id, app=app_data)
+            if not results:
+                result = ("notfound", None)
+                cache_set(key, result)
+                return result
+            info = dp.info_from_itunes(results[0], app_id)
+    except Exception:
+        app.logger.exception("store info fetch failed app_id=%s", app_id)
+        return ("error", None)  # 일시 오류는 캐시하지 않아요
+    info["fetched_at"] = dp.today_kst()
+    result = ("ok", info)
+    cache_set(key, result)
+    return result
+
+
+def _rows_as_dicts(cur):
+    cols = [c[0] for c in cur.description]
+    return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+
+def load_editorial(cur, app_id):
+    cur.execute("SELECT * FROM app_editorial WHERE app_id=%s", (app_id,))
+    rows = _rows_as_dicts(cur)
+    return dp.editorial_from_row(rows[0]) if rows else None
+
+
+def load_detail_context(cur, app_id, info, editorial):
+    """에디터픽 정보, 순위, 대안 앱, 관련 글, 사용자 리뷰를 한 번의 DB 연결로 모아요."""
+    ctx = {}
+
+    cur.execute("SELECT collection, name, icon, developer, category, store, url FROM curated WHERE app_id=%s",
+                (app_id,))
+    curated_rows = _rows_as_dicts(cur)
+    ctx["curated_rows"] = curated_rows
+
+    cur.execute("SELECT tab, date, rank FROM rank_history WHERE app_id=%s ORDER BY date DESC LIMIT 50", (app_id,))
+    ctx["rank"] = dp.pick_rank(cur.fetchall())
+
+    # 대안 앱: 에디터가 고른 앱이 있으면 그것만, 없으면 같은 에디터픽 모음의 다른 앱(실제 데이터)을 보여줘요.
+    alternatives, alt_source = [], None
+    picked = (editorial or {}).get("alternatives") or []
+    if picked:
+        alt_source = "editor"
+        for item in picked:
+            cur.execute("SELECT name, icon, developer, category FROM curated WHERE app_id=%s LIMIT 1",
+                        (item["app_id"],))
+            row = cur.fetchone()
+            if row:
+                name, icon, developer, category = row
+            else:
+                status, alt_info = load_store_info(item["app_id"])
+                if status != "ok":
+                    continue
+                name, icon, developer, category = (alt_info["name"], alt_info["icon"],
+                                                   alt_info["developer"], alt_info["category"])
+            alternatives.append({"app_id": item["app_id"], "name": name, "icon": icon,
+                                 "developer": developer, "category": category, "note": item.get("note", "")})
+    elif curated_rows:
+        alt_source = "collection"
+        cols = [r["collection"] for r in curated_rows]
+        cur.execute("""
+            SELECT DISTINCT ON (app_id) app_id, name, icon, developer, category, added_at
+            FROM curated WHERE collection = ANY(%s) AND app_id <> %s
+            ORDER BY app_id, added_at DESC
+        """, (cols, app_id))
+        rows = sorted(_rows_as_dicts(cur), key=lambda r: r.get("added_at") or "", reverse=True)
+        alternatives = [{"app_id": r["app_id"], "name": r["name"], "icon": r["icon"],
+                         "developer": r["developer"], "category": r["category"], "note": ""}
+                        for r in rows[:dp.ALTERNATIVES_MAX]]
+    ctx["alternatives"], ctx["alternatives_source"] = alternatives, alt_source
+
+    # 관련 글: 에디터가 지정한 글 + 본문에 이 앱 카드(data-appid)가 들어간 글
+    bare = dp.bare_store_id(app_id)
+    manual_ids = (editorial or {}).get("related_post_ids") or []
+    cur.execute("""
+        SELECT id, title, created_at FROM posts
+        WHERE id = ANY(%s::int[]) OR content LIKE %s OR content LIKE %s
+        ORDER BY created_at DESC LIMIT 6
+    """, (manual_ids, f'%data-appid="{bare}"%', f"%data-appid='{bare}'%"))
+    ctx["related_posts"] = [{"id": r[0], "title": r[1], "created_at": str(r[2] or "")[:10]}
+                            for r in cur.fetchall()]
+
+    cur.execute("""
+        SELECT nickname, rating, comment, created_at FROM reviews
+        WHERE app_id=%s ORDER BY created_at DESC LIMIT 50
+    """, (app_id,))
+    ctx["reviews"] = [{"nickname": r[0], "rating": r[1] or 0, "comment": r[2],
+                       "created_at": str(r[3] or "")[:10]} for r in cur.fetchall()]
+    return ctx
+
+
+@app.route("/app/<app_id>")
+def app_detail(app_id):
+    if not dp.is_valid_app_id(app_id):
+        return render_template("app_detail.html", app_id=app_id, app=None, error="notfound"), 404
+
+    status, info = load_store_info(app_id)
+
+    editorial, ctx = None, {}
+    con = None
+    try:
+        con = get_db()
+        cur = con.cursor()
+        editorial = load_editorial(cur, app_id)
+        ctx = load_detail_context(cur, app_id, info, editorial)
+    except Exception:
+        app.logger.exception("app_detail db error app_id=%s", app_id)
+    finally:
+        if con is not None:
+            con.close()
+
+    if info is None and ctx.get("curated_rows"):
+        # 스토어 응답이 없어도 에디터픽에 저장된 이름·아이콘·스토어 주소로 페이지를 그려요.
+        info = dp.info_from_curated(ctx["curated_rows"][0], app_id)
+        info["fetched_at"] = ""
+
+    if info is None:
+        error = "notfound" if status == "notfound" else "unavailable"
+        code = 404 if status == "notfound" else 503
+        return render_template("app_detail.html", app_id=app_id, app=None, error=error), code
+
+    info = dict(info)  # 캐시에 든 값을 바꾸지 않도록 복사해요
+    info["url"] = dp.safe_store_url(info.get("url"))
+    if editorial and editorial.get("other_store_url"):
+        editorial["other_store_url"] = dp.safe_store_url(editorial["other_store_url"])
+
+    indexable = dp.editorial_complete(editorial)
+    return render_template(
+        "app_detail.html",
+        app_id=app_id,
+        app=info,
+        error=None,
+        editorial=editorial,
+        indexable=indexable,
+        meta_description=dp.build_meta_description(info, editorial),
+        structured_data=dp.build_structured_data(info, editorial, indexable, app_id),
+        store_label=dp.STORE_LABELS.get(info.get("store"), ""),
+        rank=ctx.get("rank"),
+        alternatives=ctx.get("alternatives") or [],
+        alternatives_source=ctx.get("alternatives_source"),
+        related_posts=ctx.get("related_posts") or [],
+        reviews=ctx.get("reviews") or [],
+    )
 
 @app.route("/api/app/<app_id>")
 def api_app_detail(app_id):
@@ -914,7 +1069,71 @@ def admin():
     if not session.get("admin"):
         return render_template("admin.html", logged_in=False, collections=COLLECTIONS)
     curated = get_curated()
-    return render_template("admin.html", logged_in=True, collections=COLLECTIONS, curated=curated)
+    return render_template("admin.html", logged_in=True, collections=COLLECTIONS, curated=curated,
+                           editorial_status=load_editorial_statuses())
+
+
+def load_editorial_statuses():
+    """app_id → 'draft' / 'public'. 행이 없으면 목록에 없어요(작성 전)."""
+    try:
+        con = get_db()
+        cur = con.cursor()
+        cur.execute("SELECT * FROM app_editorial")
+        rows = _rows_as_dicts(cur)
+        con.close()
+    except Exception:
+        app.logger.exception("editorial status load failed")
+        return {}
+    return {r["app_id"]: dp.editorial_status(dp.editorial_from_row(r)) for r in rows}
+
+
+@app.route("/admin/app/<app_id>/editorial", methods=["GET"])
+def admin_editorial(app_id):
+    if not session.get("admin"):
+        return redirect("/admin")
+    if not dp.is_valid_app_id(app_id):
+        return "잘못된 앱 ID예요", 400
+    con = get_db()
+    cur = con.cursor()
+    editorial = load_editorial(cur, app_id)
+    cur.execute("SELECT name FROM curated WHERE app_id=%s LIMIT 1", (app_id,))
+    row = cur.fetchone()
+    con.close()
+    name = row[0] if row else ""
+    if not name:
+        status, info = load_store_info(app_id)
+        name = info["name"] if status == "ok" else app_id
+    return render_template("admin_editorial.html", app_id=app_id, app_name=name,
+                           editorial=editorial or {}, missing=dp.editorial_missing(editorial),
+                           pros_cons_count=dp.PROS_CONS_COUNT, faq_max=dp.FAQ_MAX,
+                           alternatives_max=dp.ALTERNATIVES_MAX)
+
+
+@app.route("/admin/app/<app_id>/editorial", methods=["POST"])
+def admin_save_editorial(app_id):
+    if not session.get("admin"):
+        return jsonify({"error": "unauthorized"}), 401
+    if not dp.is_valid_app_id(app_id):
+        return jsonify({"error": "잘못된 앱 ID예요"}), 400
+    editorial, errors = dp.normalize_editorial(request.get_json(silent=True))
+    if errors:
+        return jsonify({"error": " / ".join(dict.fromkeys(errors))}), 400
+    row = dp.editorial_to_row(editorial)
+    cols = list(row.keys())
+    con = get_db()
+    cur = con.cursor()
+    col_list = ", ".join(cols)                       # 컬럼 이름은 코드에 고정된 목록에서만 와요
+    placeholders = ", ".join(["%s"] * len(cols))
+    updates = ", ".join("{0}=EXCLUDED.{0}".format(c) for c in cols)
+    cur.execute(
+        "INSERT INTO app_editorial (app_id, " + col_list + ", updated_at) "
+        "VALUES (%s, " + placeholders + ", %s) "
+        "ON CONFLICT (app_id) DO UPDATE SET " + updates + ", updated_at=EXCLUDED.updated_at",
+        [app_id] + [row[c] for c in cols] + [datetime.now().isoformat()])
+    con.commit()
+    con.close()
+    missing = dp.editorial_missing(editorial)
+    return jsonify({"ok": True, "public": not missing, "missing": missing})
 
 @app.route("/admin/logout")
 def admin_logout():
@@ -1057,13 +1276,18 @@ def batch_thumbnails():
 def sitemap():
     urls = ['  <url>\n    <loc>https://www.apppedia.co.kr/</loc>\n    <changefreq>hourly</changefreq>\n    <priority>1.0</priority>\n  </url>']
 
-    # 에디터픽 앱 페이지
+    # 앱 상세 페이지: 에디터 평이 다 채워져 noindex가 풀린 페이지만 넣어요.
+    # (noindex 페이지를 sitemap에 올리면 검색엔진이 '제출했는데 색인 제외' 오류로 보고해요.)
     try:
         con = get_db()
         cur = con.cursor()
-        cur.execute("SELECT DISTINCT app_id FROM curated")
-        for (app_id,) in cur.fetchall():
-            urls.append(f'  <url>\n    <loc>https://www.apppedia.co.kr/app/{app_id}</loc>\n    <changefreq>daily</changefreq>\n    <priority>0.8</priority>\n  </url>')
+        cur.execute("SELECT * FROM app_editorial ORDER BY app_id")
+        for row in _rows_as_dicts(cur):
+            if not dp.editorial_complete(dp.editorial_from_row(row)):
+                continue
+            lastmod = (row.get("updated_at") or "")[:10]
+            lastmod_tag = f"\n    <lastmod>{lastmod}</lastmod>" if lastmod else ""
+            urls.append(f'  <url>\n    <loc>https://www.apppedia.co.kr/app/{row["app_id"]}</loc>{lastmod_tag}\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>\n  </url>')
 
         # 트렌드 글 페이지
         cur.execute("SELECT id FROM posts ORDER BY created_at DESC")

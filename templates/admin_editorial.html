@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>에디터 평 — {{ app_name }} — 앱과사전 관리자</title>
+  <meta name="robots" content="noindex, nofollow" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: #f5f7fa; color: #1a1a2e; }
+    .card { background:#fff; border:1px solid #e8eaf0; border-radius:16px; box-shadow:0 1px 4px rgba(0,0,0,0.05); }
+    .field { width:100%; padding:10px 14px; border:1px solid #d1d5db; border-radius:12px; font-size:.875rem; outline:none; }
+    .field:focus { border-color:#2563eb; }
+    label { display:block; font-size:.8rem; font-weight:700; color:#374151; margin:14px 0 6px; }
+    .hint { font-size:.75rem; color:#4b5563; margin-top:4px; }
+  </style>
+</head>
+<body class="min-h-screen font-sans">
+  <header class="bg-white border-b border-gray-200 sticky top-0 z-50">
+    <div class="max-w-3xl mx-auto px-4 h-16 flex items-center justify-between">
+      <a href="/admin" class="text-sm text-blue-700 font-medium">← 관리자 홈</a>
+      <a href="/app/{{ app_id }}" target="_blank" class="text-sm text-blue-700 font-medium">페이지 보기 ↗</a>
+    </div>
+  </header>
+
+  <main class="max-w-3xl mx-auto px-4 py-8">
+    <h1 class="text-xl font-extrabold text-gray-900 mb-1">{{ app_name }} 에디터 평</h1>
+    <p class="text-sm text-gray-600 mb-2">앱 ID {{ app_id }}</p>
+    <div id="status-box" class="card p-4 mb-6 text-sm">
+      {% if missing %}
+      <p class="font-semibold text-amber-900">아직 검색에 공개되지 않아요 (noindex, sitemap 제외)</p>
+      <p class="text-gray-700 mt-1">채워야 할 항목: {{ missing | join(', ') }}</p>
+      {% else %}
+      <p class="font-semibold text-green-800">모든 필수 항목이 채워져 검색에 공개돼요 (index, sitemap 포함)</p>
+      {% endif %}
+    </div>
+
+    <div class="card p-6 mb-6">
+      <h2 class="text-base font-bold text-gray-900">한 줄 판정 <span class="text-red-700">*</span></h2>
+      <label for="verdict_fit">이런 분께 맞아요</label>
+      <input id="verdict_fit" class="field" maxlength="200" value="{{ editorial.verdict_fit or '' }}" />
+      <label for="verdict_not_fit">이런 분은 다른 앱이 나아요</label>
+      <input id="verdict_not_fit" class="field" maxlength="200" value="{{ editorial.verdict_not_fit or '' }}" />
+    </div>
+
+    <div class="card p-6 mb-6">
+      <h2 class="text-base font-bold text-gray-900">직접 써본 기록 <span class="text-red-700">*</span></h2>
+      <label for="review_body">본문</label>
+      <textarea id="review_body" class="field h-48" maxlength="5000">{{ editorial.review_body or '' }}</textarea>
+      <p class="hint">직접 써본 사람이 확인한 내용만 적어주세요. 줄바꿈은 그대로 보여요.</p>
+      <div class="grid sm:grid-cols-2 gap-4">
+        <div>
+          <label>좋은 점 {{ pros_cons_count }}개</label>
+          {% for i in range(pros_cons_count) %}
+          <input class="field mb-2 pro" maxlength="200" value="{{ (editorial.pros or [])[i] if (editorial.pros or [])|length > i else '' }}" />
+          {% endfor %}
+        </div>
+        <div>
+          <label>아쉬운 점 {{ pros_cons_count }}개</label>
+          {% for i in range(pros_cons_count) %}
+          <input class="field mb-2 con" maxlength="200" value="{{ (editorial.cons or [])[i] if (editorial.cons or [])|length > i else '' }}" />
+          {% endfor %}
+        </div>
+      </div>
+      <div class="grid sm:grid-cols-2 gap-4">
+        <div>
+          <label for="author">작성자</label>
+          <input id="author" class="field" maxlength="40" value="{{ editorial.author or '' }}" />
+        </div>
+        <div>
+          <label for="checked_at">확인일</label>
+          <input id="checked_at" type="date" class="field" value="{{ editorial.checked_at or '' }}" />
+        </div>
+      </div>
+    </div>
+
+    <div class="card p-6 mb-6">
+      <h2 class="text-base font-bold text-gray-900">선택 항목</h2>
+      <label for="other_store_url">다른 스토어 주소</label>
+      <input id="other_store_url" class="field" maxlength="300" placeholder="https://apps.apple.com/... 또는 https://play.google.com/store/apps/..." value="{{ editorial.other_store_url or '' }}" />
+      <p class="hint">넣으면 '지원 스토어'와 다운로드 버튼에 함께 나와요.</p>
+
+      <label>대안 앱 (최대 {{ alternatives_max }}개)</label>
+      {% for i in range(alternatives_max) %}
+      {% set a = (editorial.alternatives or [])[i] if (editorial.alternatives or [])|length > i else {} %}
+      <div class="grid grid-cols-5 gap-2 mb-2 alt">
+        <input class="field col-span-2 alt-id" placeholder="앱 ID (예: 362057947, gp_com.kakao.talk)" value="{{ a.app_id or '' }}" />
+        <input class="field col-span-3 alt-note" maxlength="120" placeholder="한 줄 메모 (예: 무료로 쓰려면)" value="{{ a.note or '' }}" />
+      </div>
+      {% endfor %}
+      <p class="hint">비워 두면 같은 에디터픽 모음의 다른 앱이 대신 나와요.</p>
+
+      <label>자주 묻는 질문 (최대 {{ faq_max }}개)</label>
+      {% for i in range(faq_max) %}
+      {% set f = (editorial.faq or [])[i] if (editorial.faq or [])|length > i else {} %}
+      <div class="mb-3 faq">
+        <input class="field mb-1 faq-q" maxlength="200" placeholder="질문" value="{{ f.q or '' }}" />
+        <textarea class="field h-20 faq-a" maxlength="1000" placeholder="답">{{ f.a or '' }}</textarea>
+      </div>
+      {% endfor %}
+
+      <label for="related_post_ids">관련 글 번호</label>
+      <input id="related_post_ids" class="field" placeholder="예: 12, 15" value="{{ (editorial.related_post_ids or []) | join(', ') }}" />
+      <p class="hint">본문에 이 앱 카드가 들어간 글은 자동으로 함께 나와요.</p>
+    </div>
+
+    <button type="button" onclick="save()" class="w-full py-3 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm">저장</button>
+    <p id="msg" class="text-sm mt-3 hidden" role="status"></p>
+  </main>
+
+  <script>
+    const appId = {{ app_id | tojson }};
+    const val = id => document.getElementById(id).value.trim();
+    const vals = sel => [...document.querySelectorAll(sel)].map(el => el.value.trim());
+
+    async function save() {
+      const msg = document.getElementById('msg');
+      const payload = {
+        verdict_fit: val('verdict_fit'),
+        verdict_not_fit: val('verdict_not_fit'),
+        review_body: document.getElementById('review_body').value,
+        pros: vals('.pro').filter(Boolean),
+        cons: vals('.con').filter(Boolean),
+        author: val('author'),
+        checked_at: val('checked_at'),
+        other_store_url: val('other_store_url'),
+        alternatives: [...document.querySelectorAll('.alt')].map(row => ({
+          app_id: row.querySelector('.alt-id').value.trim(),
+          note: row.querySelector('.alt-note').value.trim(),
+        })).filter(a => a.app_id),
+        faq: [...document.querySelectorAll('.faq')].map(row => ({
+          q: row.querySelector('.faq-q').value.trim(),
+          a: row.querySelector('.faq-a').value.trim(),
+        })).filter(f => f.q || f.a),
+        related_post_ids: val('related_post_ids').split(',').map(s => s.trim()).filter(Boolean),
+      };
+      try {
+        const res = await fetch(`/admin/app/${encodeURIComponent(appId)}/editorial`, {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        msg.classList.remove('hidden');
+        if (data.ok) {
+          msg.className = 'text-sm mt-3 text-green-800';
+          msg.textContent = data.public
+            ? '저장했어요. 모든 필수 항목이 채워져 검색에 공개돼요.'
+            : '저장했어요. 아직 비어 있는 항목: ' + data.missing.join(', ');
+        } else {
+          msg.className = 'text-sm mt-3 text-red-700';
+          msg.textContent = data.error || '저장하지 못했어요';
+        }
+      } catch (e) {
+        msg.className = 'text-sm mt-3 text-red-700';
+        msg.textContent = '저장하지 못했어요';
+        msg.classList.remove('hidden');
+      }
+    }
+  </script>
+</body>
+</html>
