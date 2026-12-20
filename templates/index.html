@@ -778,10 +778,6 @@
             <div class="w-11 h-5 bg-gray-50 rounded animate-pulse"></div>
           </div>
           <div class="flex items-center gap-3 shrink-0">
-            <div class="text-center hidden sm:block">
-              <div class="text-xs font-bold vote-count">${app.votes || 0}</div>
-              <div class="text-[10px] text-gray-400">votes</div>
-            </div>
             <button onclick="vote('${escHtml(app.app_id)}', this)"
               class="vote-btn ${voteColor} flex flex-col items-center gap-0.5 text-[10px] ${voted ? 'voted' : ''}">
               <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="${voted ? 'currentColor' : 'none'}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">

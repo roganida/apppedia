@@ -146,6 +146,12 @@
               {% if app.store == 'appstore' %}store-badge-appstore{% else %}store-badge-googleplay{% endif %}">
               {{ 'App Store' if app.store == 'appstore' else 'Google Play' }}
             </span>
+            {% set es = editorial_status.get(app.app_id, 'none') %}
+            <a href="/admin/app/{{ app.app_id }}/editorial"
+              class="text-xs px-2 py-1 rounded-lg font-semibold shrink-0
+              {% if es == 'public' %}bg-green-100 text-green-800{% elif es == 'draft' %}bg-amber-100 text-amber-900{% else %}bg-gray-200 text-gray-700{% endif %}">
+              에디터 평 · {{ {'public': '검색 공개', 'draft': '작성 중', 'none': '작성 전'}[es] }}
+            </a>
             <button onclick="deleteApp('{{ app.app_id }}', '{{ col.id }}')"
               class="text-red-400 hover:text-red-600 text-sm font-bold shrink-0 px-2">삭제</button>
           </div>

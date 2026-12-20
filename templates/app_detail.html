@@ -4,21 +4,29 @@
   <meta charset="UTF-8" />
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="robots" content="noindex, nofollow" />
-  {% if app.name %}
-  <title id="page-title">{{ app.name }} — 앱과사전</title>
-  <meta id="meta-desc" name="description" content="{{ app.name }} 앱 정보. {{ app.developer }} 개발. 앱과사전에서 확인하세요. {{ app.description }}" />
-  <meta property="og:title" content="{{ app.name }} — 앱과사전" />
-  <meta property="og:description" content="{{ app.developer }} 개발. {{ app.description }}" />
-  <meta property="og:image" content="{{ app.icon }}" />
+  {% if app and indexable %}
+  <meta name="robots" content="index, follow" />
+  {% else %}
+  {# 에디터 평이 다 채워지기 전에는 검색 노출을 막고, 링크는 따라가게 둬요. #}
+  <meta name="robots" content="noindex, follow" />
+  {% endif %}
+  {% if app %}
+  {% set page_title = app.name ~ (' 리뷰' if indexable else ' 앱 정보') ~ ' — 앱과사전' %}
+  <title>{{ page_title }}</title>
+  <meta name="description" content="{{ meta_description }}" />
+  <meta property="og:title" content="{{ page_title }}" />
+  <meta property="og:description" content="{{ meta_description }}" />
+  {% if app.icon %}<meta property="og:image" content="{{ app.icon }}" />{% endif %}
   <meta property="og:url" content="https://www.apppedia.co.kr/app/{{ app_id }}" />
   <meta property="og:type" content="website" />
   <link rel="canonical" href="https://www.apppedia.co.kr/app/{{ app_id }}" />
+  {% for block in structured_data %}
+  <script type="application/ld+json">{{ block | tojson }}</script>
+  {% endfor %}
   {% else %}
-  <title id="page-title">앱 상세 정보 — 앱과사전</title>
-  <meta id="meta-desc" name="description" content="앱과사전에서 앱 상세 정보를 확인하세요." />
+  <title>앱 정보 — 앱과사전</title>
+  <meta name="description" content="앱과사전에서 앱 정보를 확인하세요." />
   {% endif %}
-  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8090455218036534" crossorigin="anonymous"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     body { background: #f5f7fa; color: #1a1a2e; }
@@ -27,209 +35,267 @@
     .card { background:#fff; border:1px solid #e8eaf0; border-radius:16px; box-shadow:0 1px 4px rgba(0,0,0,0.05); }
     .store-btn-appstore   { background:#000; color:#fff; }
     .store-btn-googleplay { background:#01875f; color:#fff; }
-    .star { color:#f59e0b; }
-    .screenshot {
-      border-radius: 14px;
-      object-fit: cover;
-      height: 300px;
-      width: auto;
-      flex-shrink: 0;
-      border: 1px solid #e8eaf0;
-      cursor: pointer;
-      transition: transform 0.2s, box-shadow 0.2s;
-    }
-    .screenshot:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.12); }
-    .shimmer {
-      background: linear-gradient(90deg,#f1f5f9 25%,#e2e8f0 50%,#f1f5f9 75%);
-      background-size: 200% 100%;
-      animation: shimmer 1.5s infinite;
-      border-radius: 8px;
-    }
-    @keyframes shimmer { 0%{background-position:200% 0} 100%{background-position:-200% 0} }
-
-    /* 라이트박스 */
-    #lightbox { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.85); z-index:999; align-items:center; justify-content:center; }
-    #lightbox.open { display:flex; }
-    #lightbox img { max-height:90vh; max-width:90vw; border-radius:16px; }
-    #lightbox-close { position:absolute; top:20px; right:24px; color:#fff; font-size:28px; cursor:pointer; line-height:1; }
-
-    .rating-bar-bg { background:#f1f5f9; border-radius:99px; height:6px; }
-    .rating-bar-fill { background:#f59e0b; border-radius:99px; height:6px; transition: width 0.6s ease; }
+    .star { color:#b45309; }
+    /* 보조 글자: 흰 바탕에서 대비 4.5:1 이상이 되도록 예전 회색(#9ca3af)보다 진하게 */
+    .muted { color:#4b5563; }
+    .screenshot { border-radius:14px; object-fit:cover; height:300px; width:auto; flex-shrink:0; border:1px solid #e8eaf0; }
+    .info-row { display:flex; justify-content:space-between; gap:12px; padding:10px 0; border-bottom:1px solid #f1f5f9; font-size:.875rem; }
+    .info-row:last-child { border-bottom:0; }
+    .info-row dt { color:#4b5563; flex-shrink:0; }
+    .info-row dd { color:#111827; font-weight:600; text-align:right; }
+    .section-title { font-size:1rem; font-weight:800; color:#111827; margin-bottom:12px; }
   </style>
 </head>
 <body class="min-h-screen font-sans">
 
-  <!-- 라이트박스 -->
-  <div id="lightbox" onclick="closeLightbox()">
-    <span id="lightbox-close" onclick="closeLightbox()">✕</span>
-    <img id="lightbox-img" src="" alt="스크린샷" onclick="event.stopPropagation()"/>
-  </div>
-
-  <!-- Header -->
   <header class="header-bar sticky top-0 z-50">
     <div class="max-w-3xl mx-auto px-4 h-16 flex items-center justify-between">
       <a href="/" class="flex items-center gap-3">
         <div class="w-9 h-9 rounded-xl flex items-center justify-center text-xl hero-accent shadow-sm">📱</div>
         <span class="text-lg font-extrabold tracking-tight text-gray-900">앱과사전</span>
       </a>
-      <a href="/" class="text-sm text-blue-500 hover:text-blue-700 font-medium">← 순위로 돌아가기</a>
+      <a href="/" class="text-sm text-blue-700 hover:text-blue-900 font-medium">← 순위로 돌아가기</a>
     </div>
   </header>
 
   <main class="max-w-3xl mx-auto px-4 py-8">
-
-    <!-- 로딩 스켈레톤 -->
-    <div id="skeleton">
-      <div class="card p-6 mb-4 flex gap-5">
-        <div class="shimmer w-24 h-24 rounded-2xl shrink-0"></div>
-        <div class="flex-1 space-y-3 pt-2">
-          <div class="shimmer h-5 w-48"></div>
-          <div class="shimmer h-3 w-32"></div>
-          <div class="shimmer h-8 w-36 rounded-xl"></div>
-        </div>
-      </div>
-      <div class="card p-6 mb-4 space-y-2">
-        <div class="shimmer h-3 w-full"></div>
-        <div class="shimmer h-3 w-full"></div>
-        <div class="shimmer h-3 w-3/4"></div>
-      </div>
+{% if not app %}
+    <div class="text-center py-20 muted">
+      {% if error == "unavailable" %}앱 정보를 잠시 불러올 수 없어요. 잠시 후 다시 시도해 주세요.{% else %}찾을 수 없는 앱이에요.{% endif %}<br/>
+      <a href="/" class="text-blue-700 text-sm mt-2 inline-block">← 홈으로</a>
     </div>
+{% else %}
+    {% set other_store = 'Google Play' if app.store == 'appstore' else 'App Store' %}
 
-    <!-- 앱 정보 -->
-    <div id="content" class="hidden">
-
-      <!-- 앱 헤더 -->
-      <div class="card p-6 mb-4">
-        <div class="flex gap-5 items-start mb-5">
-          <img id="app-icon" src="" alt=""
-            class="w-24 h-24 rounded-2xl shrink-0 object-cover bg-gray-100 shadow-md" />
-          <div class="flex-1 min-w-0">
-            <h1 id="app-name" class="text-xl font-extrabold text-gray-900 mb-1 leading-tight"></h1>
-            <p id="app-developer" class="text-sm text-gray-400 mb-3"></p>
-            <div class="flex items-center gap-1.5 mb-3">
-              <span id="stars" class="star text-base"></span>
-              <span id="app-rating" class="text-sm font-bold text-gray-700"></span>
-              <span id="app-rating-count" class="text-xs text-gray-400"></span>
-            </div>
-            <div class="flex items-center gap-2 flex-wrap mb-4">
-              <span id="app-category" class="text-xs px-2.5 py-1 rounded-full bg-blue-50 text-blue-600 font-semibold"></span>
-              <span id="app-price" class="text-xs px-2.5 py-1 rounded-full bg-green-50 text-green-600 font-semibold"></span>
-              <span id="app-store-badge" class="text-xs px-2.5 py-1 rounded-full font-semibold"></span>
-            </div>
-            <div class="flex gap-2 flex-wrap">
-              <a id="app-store-btn" href="#" target="_blank"
-                class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold transition-all hover:opacity-90 shadow-sm">
-                <span id="store-icon"></span>
-                <span id="store-label"></span>
-              </a>
-              <button onclick="shareApp()"
-                class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-semibold bg-gray-100 hover:bg-gray-200 text-gray-600 transition-all">
-                🔗 공유
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- 앱 정보 3단 -->
-        <div class="grid grid-cols-3 gap-3 pt-5 border-t border-gray-100 text-center">
-          <div class="bg-gray-50 rounded-2xl py-3">
-            <div class="text-xs text-gray-400 mb-1">버전</div>
-            <div id="app-version" class="text-sm font-bold text-gray-700"></div>
-          </div>
-          <div class="bg-gray-50 rounded-2xl py-3">
-            <div class="text-xs text-gray-400 mb-1">업데이트</div>
-            <div id="app-updated" class="text-sm font-bold text-gray-700"></div>
-          </div>
-          <div class="bg-gray-50 rounded-2xl py-3">
-            <div class="text-xs text-gray-400 mb-1">카테고리</div>
-            <div id="app-category2" class="text-sm font-bold text-gray-700 truncate px-1"></div>
-          </div>
+    <!-- 1. 앱 이름(H1)과 한 줄 판정 -->
+    <section class="card p-6 mb-4">
+      <div class="flex gap-5 items-start">
+        {% if app.icon %}
+        <img src="{{ app.icon }}" alt="{{ app.name }} 아이콘" width="96" height="96"
+          class="w-24 h-24 rounded-2xl shrink-0 object-cover bg-gray-100 shadow-md" />
+        {% endif %}
+        <div class="flex-1 min-w-0">
+          <h1 class="text-2xl font-extrabold text-gray-900 leading-tight mb-1">{{ app.name }}{% if indexable %} 리뷰{% endif %}</h1>
+          {% if app.developer %}<p class="text-sm muted">{{ app.developer }}</p>{% endif %}
         </div>
       </div>
-
-      <!-- 스크린샷 -->
-      <div class="card p-5 mb-4" id="screenshot-section">
-        <h2 class="text-sm font-bold text-gray-700 mb-3">📸 스크린샷</h2>
-        <div id="screenshots" class="flex gap-3 overflow-x-auto pb-2" style="scrollbar-width:thin"></div>
+      {% if editorial and (editorial.verdict_fit or editorial.verdict_not_fit) %}
+      <div class="grid sm:grid-cols-2 gap-3 mt-5">
+        {% if editorial.verdict_fit %}
+        <div class="rounded-2xl bg-blue-50 p-4">
+          <p class="text-xs font-bold text-blue-900 mb-1">이런 분께 맞아요</p>
+          <p class="text-sm text-gray-900 leading-relaxed">{{ editorial.verdict_fit }}</p>
+        </div>
+        {% endif %}
+        {% if editorial.verdict_not_fit %}
+        <div class="rounded-2xl bg-amber-50 p-4">
+          <p class="text-xs font-bold text-amber-900 mb-1">이런 분은 다른 앱이 나아요</p>
+          <p class="text-sm text-gray-900 leading-relaxed">{{ editorial.verdict_not_fit }}</p>
+        </div>
+        {% endif %}
       </div>
+      {% endif %}
+    </section>
 
-      <!-- 앱 설명 -->
-      <div class="card p-5 mb-4">
-        <h2 class="text-sm font-bold text-gray-700 mb-3">📄 앱 설명</h2>
-        <div id="app-description" class="text-sm text-gray-600 leading-relaxed whitespace-pre-line line-clamp-6"></div>
-        <button id="desc-toggle" class="mt-3 text-xs text-blue-500 hover:text-blue-700 font-semibold hidden">
-          더 보기 ▼
+    <!-- 2. 기본 정보 카드 -->
+    <section class="card p-6 mb-4" aria-labelledby="info-title">
+      <h2 id="info-title" class="section-title">기본 정보</h2>
+      <dl>
+        <div class="info-row"><dt>가격</dt><dd>{{ app.price or '스토어에서 확인' }}{% if app.iap %} · 앱 내 구매 있음{% endif %}</dd></div>
+        <div class="info-row"><dt>지원 스토어</dt><dd>{{ store_label }}{% if editorial and editorial.other_store_url %}, {{ other_store }}{% endif %}</dd></div>
+        {% if app.category %}<div class="info-row"><dt>분류</dt><dd>{{ app.category }}</dd></div>{% endif %}
+        <div class="info-row"><dt>최근 업데이트</dt><dd>{{ app.updated or '확인 안 됨' }}{% if app.version %} <span class="font-normal muted">(버전 {{ app.version }})</span>{% endif %}</dd></div>
+        <div class="info-row"><dt>현재 순위</dt>
+          <dd>{% if rank %}앱과사전 {{ rank.label }} {{ rank.rank }}위 <span class="font-normal muted">({{ rank.date }} 기준)</span>{% else %}순위 기록 없음{% endif %}</dd></div>
+        <div class="info-row"><dt>평점</dt>
+          <dd>
+            {% if app.rating %}
+            <span class="star" aria-hidden="true">★</span> {{ '%.1f' | format(app.rating) }}
+            <span class="font-normal muted">({{ store_label }} 평점{% if app.rating_count %}, {{ '{:,}'.format(app.rating_count) }}명{% endif %}{% if app.fetched_at %}, {{ app.fetched_at }} 기준{% endif %})</span>
+            {% else %}평점 정보 없음{% endif %}
+          </dd></div>
+      </dl>
+      <div class="flex gap-2 flex-wrap mt-5">
+        {% if app.url %}
+        <a href="{{ app.url }}" target="_blank" rel="noopener"
+          class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold hover:opacity-90 shadow-sm {{ 'store-btn-appstore' if app.store == 'appstore' else 'store-btn-googleplay' }}">
+          {{ store_label }}에서 받기
+        </a>
+        {% endif %}
+        {% if editorial and editorial.other_store_url %}
+        <a href="{{ editorial.other_store_url }}" target="_blank" rel="noopener"
+          class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold hover:opacity-90 shadow-sm {{ 'store-btn-googleplay' if app.store == 'appstore' else 'store-btn-appstore' }}">
+          {{ other_store }}에서 받기
+        </a>
+        {% endif %}
+        <button type="button" id="vote-btn" onclick="voteApp()"
+          class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-semibold bg-gray-100 hover:bg-gray-200 text-gray-800">
+          👍 <span id="vote-label">추천</span>
+        </button>
+        <button type="button" onclick="shareApp()"
+          class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-semibold bg-gray-100 hover:bg-gray-200 text-gray-800">
+          🔗 공유
         </button>
       </div>
+    </section>
 
-      <!-- 하단 다운로드 버튼 -->
-      <a id="app-store-btn2" href="#" target="_blank"
-        class="flex items-center justify-center gap-2 w-full py-4 rounded-2xl text-white font-bold text-base shadow-md transition-all hover:opacity-90 mb-4">
-        <span id="store-icon2"></span>
-        <span id="store-label2"></span> 에서 다운로드
-      </a>
-
-      <!-- 공유 토스트 -->
-      <div id="share-toast"
-        class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-gray-900 text-white text-sm px-5 py-3 rounded-2xl shadow-lg hidden z-50 transition-all">
-        🔗 링크가 복사됐어요!
-      </div>
-
-      <!-- 리뷰 섹션 -->
-      <div class="card p-5 mb-4">
-        <h2 class="text-sm font-bold text-gray-700 mb-4">💬 사용자 리뷰</h2>
-
-        <!-- 리뷰 작성 -->
-        <div class="bg-gray-50 rounded-2xl p-4 mb-5">
-          <p class="text-xs font-semibold text-gray-600 mb-3">리뷰 작성</p>
-          <input id="review-nickname" type="text" placeholder="닉네임 (최대 20자)"
-            class="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm outline-none focus:border-blue-400 mb-2" maxlength="20"/>
-          <div class="flex gap-1 mb-2" id="star-input">
-            <button onclick="setStar(1)" data-star="1" class="text-2xl text-gray-300 hover:text-yellow-400 transition-colors">★</button>
-            <button onclick="setStar(2)" data-star="2" class="text-2xl text-gray-300 hover:text-yellow-400 transition-colors">★</button>
-            <button onclick="setStar(3)" data-star="3" class="text-2xl text-gray-300 hover:text-yellow-400 transition-colors">★</button>
-            <button onclick="setStar(4)" data-star="4" class="text-2xl text-gray-300 hover:text-yellow-400 transition-colors">★</button>
-            <button onclick="setStar(5)" data-star="5" class="text-2xl text-gray-300 hover:text-yellow-400 transition-colors">★</button>
+    <!-- 3. 에디터 평 -->
+    <section class="card p-6 mb-4" aria-labelledby="editor-title">
+      <h2 id="editor-title" class="section-title">에디터가 직접 써본 기록</h2>
+      {% if editorial and (editorial.review_body or editorial.pros or editorial.cons) %}
+        {% if editorial.review_body %}
+        <div class="text-sm text-gray-800 leading-relaxed whitespace-pre-line mb-5">{{ editorial.review_body }}</div>
+        {% endif %}
+        {% if editorial.pros or editorial.cons %}
+        <div class="grid sm:grid-cols-2 gap-4 mb-4">
+          {% if editorial.pros %}
+          <div>
+            <h3 class="text-sm font-bold text-gray-900 mb-2">좋은 점</h3>
+            <ul class="space-y-1.5 text-sm text-gray-800 list-disc pl-5">
+              {% for p in editorial.pros %}<li>{{ p }}</li>{% endfor %}
+            </ul>
           </div>
-          <textarea id="review-comment" placeholder="앱 사용 후기를 남겨주세요 (최대 200자)"
-            class="w-full px-3 py-2 rounded-xl border border-gray-200 text-sm outline-none focus:border-blue-400 resize-none h-20 mb-2" maxlength="200"></textarea>
-          <button onclick="submitReview()"
-            class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm transition-all">
-            리뷰 등록
-          </button>
-          <p id="review-msg" class="text-xs text-center mt-2 hidden"></p>
+          {% endif %}
+          {% if editorial.cons %}
+          <div>
+            <h3 class="text-sm font-bold text-gray-900 mb-2">아쉬운 점</h3>
+            <ul class="space-y-1.5 text-sm text-gray-800 list-disc pl-5">
+              {% for c in editorial.cons %}<li>{{ c }}</li>{% endfor %}
+            </ul>
+          </div>
+          {% endif %}
         </div>
+        {% endif %}
+        {% if editorial.author or editorial.checked_at %}
+        <p class="text-xs muted">
+          {% if editorial.author %}작성 {{ editorial.author }}{% endif %}{% if editorial.author and editorial.checked_at %} · {% endif %}{% if editorial.checked_at %}확인일 {{ editorial.checked_at }}{% endif %}
+        </p>
+        {% endif %}
+      {% else %}
+        <p class="text-sm muted">에디터가 이 앱을 직접 써본 뒤 기록을 채울 예정이에요.</p>
+      {% endif %}
+    </section>
 
-        <!-- 리뷰 목록 -->
-        <div id="review-list" class="space-y-3">
-          <p class="text-sm text-gray-400 text-center py-4">리뷰를 불러오는 중...</p>
-        </div>
+    <!-- 7. 스토어 설명: 에디터 평 아래, 처음부터 펼친 상태로 서버에서 그려요 -->
+    {% if app.description or app.screenshots %}
+    <section class="card p-6 mb-4" aria-labelledby="store-desc-title">
+      <h2 id="store-desc-title" class="section-title">{{ store_label }} 설명</h2>
+      <p class="text-xs muted mb-3">개발사가 스토어에 올린 소개글이에요.</p>
+      {% if app.screenshots %}
+      <div class="flex gap-3 overflow-x-auto pb-2 mb-4" style="scrollbar-width:thin">
+        {% for s in app.screenshots %}
+        <img src="{{ s }}" class="screenshot" alt="{{ app.name }} 스크린샷 {{ loop.index }}" loading="lazy" onerror="this.style.display='none'" />
+        {% endfor %}
       </div>
-    </div>
+      {% endif %}
+      {% if app.description %}
+      <div class="text-sm text-gray-800 leading-relaxed whitespace-pre-line">{{ app.description }}</div>
+      {% endif %}
+    </section>
+    {% endif %}
 
-    <!-- 에러 -->
-    <div id="error-msg" class="hidden text-center py-20 text-gray-400">
-      앱 정보를 불러오지 못했어요 😢<br/>
-      <a href="/" class="text-blue-500 text-sm mt-2 inline-block">← 홈으로</a>
+    <!-- 4. 비슷한 앱 / 대안 앱 -->
+    {% if alternatives %}
+    <section class="card p-6 mb-4" aria-labelledby="alt-title">
+      <h2 id="alt-title" class="section-title">{% if alternatives_source == 'editor' %}이 앱 대신 볼 만한 앱{% else %}같은 에디터픽 모음의 다른 앱{% endif %}</h2>
+      <ul class="space-y-2">
+        {% for a in alternatives %}
+        <li>
+          <a href="/app/{{ a.app_id }}" class="flex items-center gap-3 p-3 rounded-xl hover:bg-gray-50">
+            {% if a.icon %}<img src="{{ a.icon }}" alt="" width="44" height="44" loading="lazy" class="w-11 h-11 rounded-xl object-cover bg-gray-100 shrink-0" />{% endif %}
+            <span class="flex-1 min-w-0">
+              <span class="block text-sm font-semibold text-gray-900 truncate">{{ a.name }}</span>
+              <span class="block text-xs muted truncate">{% if a.note %}{{ a.note }}{% else %}{{ a.developer or '' }}{% if a.category %} · {{ a.category }}{% endif %}{% endif %}</span>
+            </span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+
+    <!-- 5. FAQ -->
+    {% if editorial and editorial.faq %}
+    <section class="card p-6 mb-4" aria-labelledby="faq-title">
+      <h2 id="faq-title" class="section-title">자주 묻는 질문</h2>
+      <div class="space-y-4">
+        {% for f in editorial.faq %}
+        <div>
+          <h3 class="text-sm font-bold text-gray-900 mb-1">{{ f.q }}</h3>
+          <p class="text-sm text-gray-800 leading-relaxed whitespace-pre-line">{{ f.a }}</p>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    <!-- 6. 관련 글 -->
+    {% if related_posts %}
+    <section class="card p-6 mb-4" aria-labelledby="posts-title">
+      <h2 id="posts-title" class="section-title">이 앱이 나온 글</h2>
+      <ul class="space-y-2">
+        {% for p in related_posts %}
+        <li><a href="/post/{{ p.id }}" class="text-sm text-blue-800 hover:underline">{{ p.title }}</a>{% if p.created_at %}<span class="text-xs muted"> · {{ p.created_at }}</span>{% endif %}</li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+
+    {# 사용자 리뷰: 목록도 서버에서 그려요 #}
+    <section class="card p-6 mb-4" aria-labelledby="reviews-title">
+      <h2 id="reviews-title" class="section-title">사용자 리뷰</h2>
+      <div id="review-list" class="space-y-3 mb-5">
+        {% for r in reviews %}
+        <div class="border border-gray-100 rounded-2xl p-4">
+          <div class="flex items-center justify-between mb-1">
+            <span class="font-semibold text-sm text-gray-900">{{ r.nickname }}</span>
+            <span class="text-xs muted">{{ r.created_at }}</span>
+          </div>
+          <div class="star text-sm mb-2" aria-label="별점 {{ r.rating }}점">{{ '★' * r.rating }}{{ '☆' * (5 - r.rating) }}</div>
+          <p class="text-sm text-gray-800 leading-relaxed">{{ r.comment }}</p>
+        </div>
+        {% else %}
+        <p class="text-sm muted text-center py-4">아직 리뷰가 없어요. 첫 리뷰를 남겨보세요.</p>
+        {% endfor %}
+      </div>
+      <div class="bg-gray-50 rounded-2xl p-4">
+        <p class="text-xs font-semibold text-gray-800 mb-3">리뷰 작성</p>
+        <input id="review-nickname" type="text" placeholder="닉네임 (최대 20자)" aria-label="닉네임"
+          class="w-full px-3 py-2 rounded-xl border border-gray-300 text-sm outline-none focus:border-blue-500 mb-2" maxlength="20"/>
+        <div class="flex gap-1 mb-2" id="star-input" role="group" aria-label="별점 선택">
+          {% for n in range(1, 6) %}
+          <button type="button" onclick="setStar({{ n }})" data-star="{{ n }}" aria-label="{{ n }}점" class="text-2xl text-gray-400 hover:text-yellow-500">★</button>
+          {% endfor %}
+        </div>
+        <textarea id="review-comment" placeholder="앱 사용 후기를 남겨주세요 (최대 200자)" aria-label="리뷰 내용"
+          class="w-full px-3 py-2 rounded-xl border border-gray-300 text-sm outline-none focus:border-blue-500 resize-none h-20 mb-2" maxlength="200"></textarea>
+        <button type="button" onclick="submitReview()"
+          class="w-full py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-sm">리뷰 등록</button>
+        <p id="review-msg" class="text-xs text-center mt-2 hidden" role="status"></p>
+      </div>
+    </section>
+
+    {% if app.url %}
+    <a href="{{ app.url }}" target="_blank" rel="noopener"
+      class="flex items-center justify-center w-full py-4 rounded-2xl font-bold text-base shadow-md hover:opacity-90 mb-4 {{ 'store-btn-appstore' if app.store == 'appstore' else 'store-btn-googleplay' }}">
+      {{ store_label }}에서 다운로드
+    </a>
+    {% endif %}
+
+    <div id="share-toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-gray-900 text-white text-sm px-5 py-3 rounded-2xl shadow-lg hidden z-50" role="status">
+      🔗 링크가 복사됐어요!
     </div>
+{% endif %}
   </main>
 
+  {% if app %}
   <script>
-    const appId = "{{ app_id }}";
+    const appId = {{ app_id | tojson }};
 
     function escHtml(s) {
       return String(s||'').replace(/[&<>"']/g, c =>
         ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
-
-    function openLightbox(src) {
-      document.getElementById('lightbox-img').src = src;
-      document.getElementById('lightbox').classList.add('open');
-    }
-    function closeLightbox() {
-      document.getElementById('lightbox').classList.remove('open');
-    }
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLightbox(); });
 
     async function shareApp() {
       const url = location.href;
@@ -245,134 +311,62 @@
       } catch(e) {}
     }
 
-    async function loadApp() {
-      try {
-        const res = await fetch(`/api/app/${appId}`);
-        if (!res.ok) throw new Error();
-        const d = await res.json();
-
-        document.getElementById('page-title').textContent = `${d.name} — 앱과사전`;
-        document.getElementById('meta-desc').content =
-          `${d.name} 앱 정보. ${d.developer} 개발. 별점 ${d.rating}. 앱과사전에서 확인하세요.`;
-
-        document.getElementById('app-icon').src   = d.icon;
-        document.getElementById('app-icon').alt   = d.name;
-        document.getElementById('app-name').textContent      = d.name;
-        document.getElementById('app-developer').textContent = d.developer;
-        document.getElementById('app-category').textContent  = d.category;
-        document.getElementById('app-category2').textContent = d.category;
-        document.getElementById('app-price').textContent     = d.price || '무료';
-        document.getElementById('app-version').textContent   = d.version || '-';
-        document.getElementById('app-updated').textContent   = d.updated || '-';
-
-        // 스토어 배지
-        const isAppStore = d.store === 'appstore';
-        const storeBadge = document.getElementById('app-store-badge');
-        storeBadge.textContent = isAppStore ? 'App Store' : 'Google Play';
-        storeBadge.classList.add(isAppStore ? 'bg-blue-900' : 'bg-green-900', 'text-white');
-
-        // 별점
-        const rating = d.rating || 0;
-        document.getElementById('app-rating').textContent = rating.toFixed(1);
-        document.getElementById('app-rating-count').textContent =
-          d.rating_count ? `(${d.rating_count.toLocaleString()}개)` : '';
-        const stars = Math.round(rating);
-        document.getElementById('stars').textContent = '★'.repeat(stars) + '☆'.repeat(5 - stars);
-
-        // 스토어 버튼
-        const btnClass   = isAppStore ? 'store-btn-appstore' : 'store-btn-googleplay';
-        const storeLabel = isAppStore ? 'App Store에서 받기' : 'Google Play에서 받기';
-        const storeIcon  = isAppStore ? '🍎' : '🤖';
-        ['app-store-btn','app-store-btn2'].forEach(id => {
-          const el = document.getElementById(id);
-          el.href = d.url;
-          el.classList.add(btnClass);
-        });
-        document.getElementById('store-icon').textContent  = storeIcon;
-        document.getElementById('store-icon2').textContent = storeIcon;
-        document.getElementById('store-label').textContent = storeLabel;
-        document.getElementById('store-label2').textContent = isAppStore ? 'App Store' : 'Google Play';
-
-        // 스크린샷
-        if (d.screenshots && d.screenshots.length) {
-          document.getElementById('screenshots').innerHTML =
-            d.screenshots.map(s =>
-              `<img src="${escHtml(s)}" class="screenshot" alt="스크린샷"
-                onclick="openLightbox('${escHtml(s)}')"
-                onerror="this.style.display='none'"/>`
-            ).join('');
-        } else {
-          document.getElementById('screenshot-section').style.display = 'none';
-        }
-
-        // 설명
-        const desc = d.description || '설명이 없어요.';
-        const descEl = document.getElementById('app-description');
-        descEl.textContent = desc;
-        if (desc.length > 300) {
-          descEl.classList.add('line-clamp-6');
-          const toggle = document.getElementById('desc-toggle');
-          toggle.classList.remove('hidden');
-          let expanded = false;
-          toggle.addEventListener('click', () => {
-            expanded = !expanded;
-            descEl.classList.toggle('line-clamp-6', !expanded);
-            toggle.textContent = expanded ? '접기 ▲' : '더 보기 ▼';
-          });
-        }
-
-        document.getElementById('skeleton').classList.add('hidden');
-        document.getElementById('content').classList.remove('hidden');
-      } catch(e) {
-        document.getElementById('skeleton').classList.add('hidden');
-        document.getElementById('error-msg').classList.remove('hidden');
-      }
+    // 추천: 숫자는 보여주지 않고 버튼만 둬요. 순위 화면과 같은 localStorage 키를 써서 중복 추천을 막아요.
+    const votedSet = new Set(JSON.parse(localStorage.getItem('voted') || '[]'));
+    function paintVote() {
+      if (votedSet.has(appId)) document.getElementById('vote-label').textContent = '추천함';
     }
+    async function voteApp() {
+      if (votedSet.has(appId)) return;
+      try {
+        const res = await fetch('/api/vote', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({app_id: appId})
+        });
+        if (!res.ok) throw new Error();
+        votedSet.add(appId);
+        localStorage.setItem('voted', JSON.stringify([...votedSet]));
+        paintVote();
+      } catch(e) {}
+    }
+    paintVote();
 
-    loadApp();
-
-    // ── 리뷰 ─────────────────────────────────────────
     let selectedStar = 0;
-
     function setStar(n) {
       selectedStar = n;
       document.querySelectorAll('#star-input button').forEach(btn => {
-        btn.classList.toggle('text-yellow-400', parseInt(btn.dataset.star) <= n);
-        btn.classList.toggle('text-gray-300',   parseInt(btn.dataset.star) > n);
+        const on = parseInt(btn.dataset.star) <= n;
+        btn.classList.toggle('text-yellow-500', on);
+        btn.classList.toggle('text-gray-400', !on);
       });
     }
 
     async function loadReviews() {
       const el = document.getElementById('review-list');
       try {
-        const res  = await fetch(`/api/reviews/${appId}`);
+        const res  = await fetch(`/api/reviews/${encodeURIComponent(appId)}`);
         const list = await res.json();
-        if (!list.length) {
-          el.innerHTML = '<p class="text-sm text-gray-400 text-center py-4">아직 리뷰가 없어요. 첫 리뷰를 남겨보세요!</p>';
-          return;
-        }
+        if (!list.length) return;
         el.innerHTML = list.map(r => `
           <div class="border border-gray-100 rounded-2xl p-4">
             <div class="flex items-center justify-between mb-1">
-              <span class="font-semibold text-sm text-gray-800">${escHtml(r.nickname)}</span>
-              <span class="text-xs text-gray-400">${r.created_at}</span>
+              <span class="font-semibold text-sm text-gray-900">${escHtml(r.nickname)}</span>
+              <span class="text-xs muted">${escHtml(r.created_at)}</span>
             </div>
-            <div class="text-yellow-400 text-sm mb-2">${'★'.repeat(r.rating)}${'☆'.repeat(5-r.rating)}</div>
-            <p class="text-sm text-gray-600 leading-relaxed">${escHtml(r.comment)}</p>
+            <div class="star text-sm mb-2">${'★'.repeat(r.rating)}${'☆'.repeat(5-r.rating)}</div>
+            <p class="text-sm text-gray-800 leading-relaxed">${escHtml(r.comment)}</p>
           </div>`).join('');
-      } catch(e) {
-        el.innerHTML = '<p class="text-sm text-gray-400 text-center py-4">리뷰를 불러오지 못했어요</p>';
-      }
+      } catch(e) {}
     }
 
     async function submitReview() {
       const nickname = document.getElementById('review-nickname').value.trim();
       const comment  = document.getElementById('review-comment').value.trim();
-      if (!nickname) { showMsg('닉네임을 입력해주세요', 'red'); return; }
-      if (!selectedStar) { showMsg('별점을 선택해주세요', 'red'); return; }
-      if (!comment) { showMsg('리뷰 내용을 입력해주세요', 'red'); return; }
+      if (!nickname) { showMsg('닉네임을 입력해주세요', false); return; }
+      if (!selectedStar) { showMsg('별점을 선택해주세요', false); return; }
+      if (!comment) { showMsg('리뷰 내용을 입력해주세요', false); return; }
       try {
-        const res = await fetch(`/api/reviews/${appId}`, {
+        const res = await fetch(`/api/reviews/${encodeURIComponent(appId)}`, {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
           body: JSON.stringify({nickname, rating: selectedStar, comment})
@@ -381,24 +375,22 @@
         if (data.ok) {
           document.getElementById('review-nickname').value = '';
           document.getElementById('review-comment').value = '';
-          setStar(0); selectedStar = 0;
-          showMsg('리뷰가 등록됐어요!', 'green');
+          setStar(0);
+          showMsg('리뷰가 등록됐어요!', true);
           loadReviews();
         } else {
-          showMsg(data.error || '오류가 발생했어요', 'red');
+          showMsg(data.error || '오류가 발생했어요', false);
         }
-      } catch(e) { showMsg('오류가 발생했어요', 'red'); }
+      } catch(e) { showMsg('오류가 발생했어요', false); }
     }
 
-    function showMsg(text, color) {
+    function showMsg(text, ok) {
       const msg = document.getElementById('review-msg');
       msg.textContent = text;
-      msg.className = `text-xs text-center mt-2 text-${color}-500`;
-      msg.classList.remove('hidden');
+      msg.className = 'text-xs text-center mt-2 ' + (ok ? 'text-green-700' : 'text-red-700');
       setTimeout(() => msg.classList.add('hidden'), 3000);
     }
-
-    loadReviews();
   </script>
+  {% endif %}
 </body>
 </html>
